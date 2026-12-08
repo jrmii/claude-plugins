@@ -83,63 +83,101 @@ explains a low readiness (2026-11-07: ~11.4 mi on foot outside the 18; readiness
 ## FIT-only data (`get_activity_fit_messages`)
 The curated endpoints (`get_activity`, splits, HR zones) don't carry everything the devices
 record. Before saying a signal is "not available", check the FIT file.
-- `record` messages, 1 Hz: `heart_rate` is the merged HR (strap, falling back to wrist
-  when the strap drops). Undocumented fields, mapped 2026-10-30 to 11-01 on the athlete's
-  watch and strap (models and firmware in coach-state data-defects). "Exact" = equal to
-  Connect's per-second activity-details series, timestamp by timestamp, on 4 runs;
-  "confirmed" = settled by controlled recordings (2026-11-01: strap only with wrist HR off,
-  both, wrist only); "likely" = no Connect series to compare, inferred from behaviour.
-  The connector returns
-  the raw names until the upstream garmin_mcp release adds aliases:
 
-  | Raw field (`record`) | Meaning | Confidence |
-  |---|---|---|
-  | `unknown_144` | strap-only HR: equals `heart_rate` while the strap is on, stops when it drops, absent with no strap | confirmed |
-  | `unknown_136` | wrist optical HR: equals `heart_rate` with no strap, absent with wrist HR off | confirmed |
-  | 108 (`enhanced_respiration_rate`) | breathing rate × 100, br/min; strap only | exact |
-  | `unknown_143` | Body Battery (last − first = activity Body Battery impact) | exact |
-  | `unknown_137` | potential stamina % | exact |
-  | `unknown_138` | available stamina % (drops below potential on hard efforts) | exact |
-  | `unknown_90` | performance condition | exact |
-  | `unknown_140` | grade-adjusted speed, raw / 1000 = m/s | exact |
-  | `unknown_146` | step speed loss, raw / 10000 = m/s | exact |
-  | `unknown_147` | step speed loss %, raw / 100 | exact |
+Since garmin_mcp 8358db9 (live on roac 2026-12-08) the undocumented Garmin fields come back
+under alias names. `field_aliases` in each response gives every renamed field's raw name
+(`unknown_N`), confidence (`fit_sdk`, `confirmed`, `likely`, `candidate`), evidence and the
+firmware it was checked on. **`unconfirmed_firmware: true`** means the file came from
+firmware the mapping wasn't checked on. Garmin can move a field, so before relying on that
+alias, check it against something independent (e.g. `body_battery` first/last against the
+activity's Body Battery impact, `strap_heart_rate` against `heart_rate`). A 2026-12-08
+recheck found all device-confirmed aliases hold on two later firmware builds (upstream
+PR #537 adds them; until it deploys, the flag on those builds is expected). Candidates keep
+their `unknown_N` name and carry `candidate_name`. `fields=` takes alias or raw names.
 
-  Other messages (FIT SDK profile, newer than the parser; or matched to Connect):
-  - `session`: 169/170/180 respiration avg/max/min (/100); 211 avg grade-adjusted speed
-    (/1000, m/s); 168 training load peak (/65536); 192 workout feel, 193 workout RPE;
-    196 metabolic calories. `device_info` 32 = battery level % (FIT SDK).
-  - Message type 140 (Firstbeat metrics, one per activity; not the record field above),
-    matched on 5 runs: 37 = training load (/65536, equals Connect's activity training
-    load); 4 / 20 = aerobic / anaerobic training effect (/10); 17 = final performance
-    condition; 3 + 38 = aerobic + anaerobic training load (likely: 3 equals 37 unless the
-    run has anaerobic load, so never read 3 as total load); 7 = candidate VO2max
-    (raw × 3.5 / 65536, ~0.3 below Connect's precise value: quote Connect's).
-  - Still unknown: `record` 100/101 (a second lat/long ~2 m off), 107, 134, 135, 145;
-    message types 22, 79, 113, 141, 147, 233, 288, 325-329, 394, 432, 499, 517, 534.
+- `record` messages, 1 Hz. `heart_rate` is the merged HR: the strap, falling back to wrist
+  when the strap drops. Mapped 2026-10-30 to 11-01 on the athlete's watch and strap
+  (models and firmware are in coach-state data-defects). "Confirmed" = equal to Connect's
+  per-second activity-details series or settled by controlled recordings (strap only,
+  both, wrist only).
 
-  On a different watch or firmware, re-check before relying on a mapping. A step in
-  breathing rate at a steady stage is a ventilatory-threshold marker; flat breathing rate
-  while HR climbs at a steady pace points to heat drift, not rising intensity.
-- **Strap test** (post-session, any run with a strap): count records where `heart_rate`
-  equals `unknown_144`. Near 100% means the strap supplied HR throughout. Zero
-  `unknown_144` samples means wrist HR only. With both sensors on, `heart_rate` follows
-  the strap.
+  | Field (`record`) | Raw | Meaning | Confidence |
+  |---|---|---|---|
+  | `strap_heart_rate` | 144 | strap-only HR: equals `heart_rate` while the strap is on, stops when it drops, absent with no strap | confirmed |
+  | `wrist_heart_rate` | 136 | wrist optical HR: equals `heart_rate` with no strap, absent with wrist HR off | confirmed |
+  | `enhanced_respiration_rate` | 108 | breathing rate, br/min (already scaled); strap only | FIT SDK |
+  | `body_battery` | 143 | Body Battery (use the session's begin/end for the activity impact: the last record can be 1 above the session end) | confirmed |
+  | `potential_stamina` | 137 | potential stamina % | confirmed |
+  | `available_stamina` | 138 | available stamina % (drops below potential on hard efforts) | confirmed |
+  | `performance_condition` | 90 | performance condition | confirmed |
+  | `grade_adjusted_speed` | 140 | grade-adjusted speed | confirmed |
+  | `step_speed_loss` | 146 | step speed loss | confirmed |
+  | `step_speed_loss_percent` | 147 | step speed loss % | confirmed |
+
+  Units: take them from the response's `units` block, not from older notes. Values
+  written down before 2026-12-08 used the raw scaling (e.g. breathing rate × 100,
+  grade-adjusted speed raw/1000 m/s) and may not compare directly.
+- `session`: `begin_body_battery` / `end_body_battery` (215/216),
+  `begin_potential_stamina` / `end_potential_stamina` (205/206), `min_available_stamina`
+  (207), all confirmed; from the FIT SDK: `training_load_peak` (168),
+  `enhanced_avg_respiration_rate` / `enhanced_max_respiration_rate` (169/170), avg
+  grade-adjusted speed, workout feel / RPE, metabolic calories.
+- `unknown_140` (Firstbeat metrics, one per activity; the message keeps its raw name):
+  `training_load` (37, equals Connect's activity training load), `aerobic_training_effect`
+  (4), `anaerobic_training_effect` (20), `final_performance_condition` (17), all
+  confirmed. `aerobic_training_load` (3) and `anaerobic_training_load` (38) are likely: 3
+  equals 37 unless the run has anaerobic load, so never read it as total load. `unknown_7`
+  is a VO2max candidate only (~0.3 below Connect's precise value): quote Connect's.
+- `device_info`: `battery_level` (32, FIT SDK).
+- Still unknown: `record` 100/101 (a second lat/long ~2 m off), 107, 134, 135, 145;
+  message types 22, 79, 113, 141, 147, 233, 288, 325-329, 394, 432, 499, 517, 534.
+
+A step in breathing rate at a steady stage is a ventilatory-threshold marker. Flat
+breathing rate while HR climbs at a steady pace points to heat drift, not rising
+intensity.
+
+- **Sensor check: `output_format="device_summary"`** (post-session, any run with a strap or
+  external sensor). It gives one row per serial, source (BLE / ANT+) and sensor type, with
+  product, firmware, `connects` / `reconnects`, `present_at_end`, battery first/last, and
+  `first_seen` / `last_seen` as `*_gmt` (UTC) and `*_local` (at `watch_utc_offset`). Its
+  `heart_rate` block is the strap test. Coverage: `strap_heart_rate_samples` /
+  `heart_rate_samples` (and `strap_first_elapsed_s` / `strap_last_elapsed_s`) says how much
+  of the run the strap recorded; 0 means wrist HR only. `strap_matches_heart_rate` says how
+  often the recorded HR equals the strap value: near 100% means the recorded HR is the
+  strap's. **Mismatches with the strap still reporting are wrist fallback**: the watch
+  switches the recorded HR to the wrist sensor for a stretch (checked 2026-12-08 over 29
+  activities: every heart_rate ≠ strap sample equalled wrist_heart_rate, 1 exception in
+  ~85,700). Usually short and early (first 0–6 min, wrist 12–29 bpm above strap), but it
+  can run 20+ min mid-run with the wrist 40 bpm off. The recorded HR, which Connect's
+  charts are built from, follows the wrist for that stretch; the file can't say which
+  sensor was right.
+  So before reading HR from a run (drift, cap compliance, zone time), pull
+  `heart_rate` / `strap_heart_rate` / `wrist_heart_rate` columnar, find the stretches
+  where heart_rate ≠ strap, and name them; don't quote HR for that stretch as measured
+  effort. A clean run has
+  0 reconnects per sensor. Rows aren't merged: one strap can show under two serials or on
+  both radios (the `notes` say so), and its second serial isn't stable between runs, so
+  don't identify the strap by serial. A temperature sensor (e.g. Tempe, ANT+ env_sensor)
+  shows here too: its `first_seen_local` tells you when it joined, so you know when
+  activity temperatures start coming from it.
+- Timestamps: an unlabeled FIT timestamp is UTC; `local_timestamp` is watch-local.
+- Size and format: verbose records cost several KB each. For a record stream pass
+  `fields=[...]` with `output_format="columnar"` (one array per field; a whole run fits in
+  one page) and `every_n` to downsample (every_n=60 on a 1 Hz run = one sample a minute).
+  `compact` = {name: value}. A response stays under ~1,000,000 characters; a page that
+  would pass that ends early with `pagination.truncated_by_size` and `next_offset`:
+  follow it before treating the stream as complete.
 - Running dynamics in `record` (ground contact time, ground contact balance % left,
   vertical ratio) need a strap or pod. Compare left/right balance only within one surface
   (treadmill vs outdoor differ).
-- `device_info`: firmware per device (watch, sensor hub, wrist HR, strap), battery, and
-  sensor announcements. A clean run announces each sensor at the start and end only, so
-  0 reconnects. Count announcements per serial and source (BLE vs ANT+), minus those two;
-  one strap on both radios shows twice. Its second serial isn't stable between runs, so
-  don't identify the strap by serial.
-- Size: a 1 Hz record stream returns several KB per record, so a whole run can close the
-  connection. Ask only for the fields you need if the tool takes a field list; otherwise
-  page with `message_limit` ≤400.
 
 ## Broken or tricky tool fields
-- `get_vo2max_trend` has returned the cycling series with no sport selector; running
-  VO2max is in `get_training_status`. Check which sport a series is before quoting it.
+- `get_vo2max_trend` (since 2026-12-08) takes `sport=auto|running|cycling|both`, max 90
+  days. `auto` returns running whenever the range has any running value, cycling
+  otherwise: read the response's `sport` before quoting. Days without a recompute carry
+  the last value forward (`carried_forward: true`), so `latest_vo2_max` can be weeks old:
+  date it from the last entry without that flag. Before 2026-12-08 the tool could return
+  the cycling series unlabeled; don't trust older quotes without a sport.
 - Garmin's auto-detected lactate threshold from a treadmill run uses the watch's speed
   estimate, not belt speed: check the pace against the belt before adopting it.
 - `get_lactate_threshold` speed: fixed on roac; values read before the fix were 1/raw and
@@ -168,6 +206,18 @@ Don't compare values read before 2026-10-13 with values read after.
 - Laps with impossible distance (e.g. 42,949,672 m, a wrapped 32-bit counter on treadmill
   laps) come back with no distance and `distance_invalid: true` in `get_activity_splits` and
   `get_activity_fit_data`: leave them out of distance and pace calculations.
+
+### garmin_mcp 8358db9 (live on roac 2026-12-08)
+- FIT aliases, `device_summary`, columnar/`every_n` (FIT-only data above); `sport` on
+  `get_vo2max_trend` (above).
+- `get_nutrition_summary_between_dates` returns a per-day `goals` object with base and
+  adjusted calories/macros. The day's target is the adjusted figure
+  (references/nutrition.md), so a range read no longer needs one food-log call per day.
+- `set_blood_pressure` takes `timestamp` (references/garmin-writes.md, always with offset).
+- New tools: `create_swim_workout`, `push_workout_to_device`, `reschedule_workout`,
+  `validate_workout_structure`. Read each tool's description before first use.
+  `validate_workout_structure` currently raises a false `SEGMENT_POOL_LENGTH` warning on
+  every workout (upstream fix pending): ignore that one warning.
 
 ## Units and time
 - Everything shown to the athlete is in their unit (`athlete.yaml` →

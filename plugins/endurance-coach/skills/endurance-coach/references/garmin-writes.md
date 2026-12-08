@@ -86,9 +86,10 @@ instant in the athlete's zone at the time of the measurement, e.g.
 `2026-11-02T18:36:00-05:00`: never a bare wall time, never an omitted timestamp (the
 server stamps the write time in its own zone, UTC on a container). For
 `add_weigh_in_with_timestamps`, derive local and GMT from that one instant. Read back and
-check both the local and GMT fields. A tool with no timestamp argument (`add_weigh_in`,
-and `set_blood_pressure` until upstream #444 is deployed) stamps the write time: don't use it
-for a past measurement.
+check both the local and GMT fields. `set_blood_pressure` takes `timestamp`
+(YYYY-MM-DDTHH:MM[:SS] plus offset; live 2026-12-08). A tool with no timestamp argument
+(`add_weigh_in` until upstream #533 is deployed) stamps the write time: don't use it for a
+past measurement.
 
 ## Side effects to check after any Garmin write
 

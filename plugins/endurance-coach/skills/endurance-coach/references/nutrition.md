@@ -6,6 +6,9 @@ The day's calorie target is Garmin's activity-adjusted goal: `get_nutrition_dail
 (`adjustedProtein`); ignore that and use the coach-state protein target. The Garmin plan's
 `weightChangeType`, `weightChangeRate` and `targetWeightGoal` are stale metadata (the API
 can't change them): never compute a deficit from them.
+For a date range, `get_nutrition_summary_between_dates` carries the same per-day goals
+(`goals`: base and adjusted calories/macros; since 2026-12-08): use its adjusted calories
+as each day's target.
 
 Targets (calories, protein, deficit phases) are decisions in coach-state: read
 `constraints.yaml` (current deficit phase) and `search_positions("nutrition")` /
